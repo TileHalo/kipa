@@ -1,4 +1,6 @@
 from __future__ import absolute_import
+import csv
+import io
 
 from django import forms
 from django.core import serializers
@@ -8,6 +10,8 @@ from django.utils.safestring import mark_safe
 from decimal import ROUND_UP, Decimal
 import django.template
 from django import template
+from django.views import View
+from django.views.generic.edit import FormView
 
 from django.template import RequestContext
 
@@ -471,6 +475,136 @@ def syotaKisa(request, kisa_nimi, tarkistus=None):
         "tupa/valitse_linkki.html",
         context={"taulukko": taulukko, "heading": otsikko, "kisa_nimi": kisa_nimi},
     )
+
+
+class SapkSyoteView(View):
+
+    def get(self, request, kisa_nimi, tehtava_id):
+        # tehtava_id = self.kwargs.get("tehtava_id")
+        print(tehtava_id)
+        tehtava = get_object_or_404(Tehtava, id=tehtava_id)
+        form = UploadFileForm()
+        return render(request, "tupa/upload.html", {"heading": "Lataa SAPK", "form": form})
+
+    def post(self, request, kisa_nimi, tehtava_id):
+        tehtava = get_object_or_404(Tehtava, id=tehtava_id)
+        form = UploadFileForm(request.POST, request.FILES)
+        osatehtavat = OsaTehtava.objects.filter(tehtava=tehtava)
+        maaritteet = SyoteMaarite.objects.filter(osa_tehtava__tehtava=tehtava)
+        vartiot = Vartio.objects.filter(sarja=tehtava.sarja)
+        syoteFormit = []
+        posti = None
+        syottovirhe = None
+        if request.method == "POST":
+            posti = request.POST
+            if "tarkistettu" in posti.keys():
+                tehtava.tarkistettu = True  # Tarkistettu täppä
+            else:
+                tehtava.tarkistettu = False
+        tarkistettu = tehtava.tarkistettu
+        validi = True
+
+        tehtavan_syotteet = Syote.objects.filter(maarite__osa_tehtava__tehtava=tehtava)
+
+        tehtava.svirhe = 0
+        for v in vartiot:
+            rivi = []
+            colnum = 0
+            for ot in osatehtavat:
+                osatehtavan_formit = []
+                for m in ot.syotemaarite_set.all():
+                    maaritteen_syotteet = tehtavan_syotteet.filter(vartio=v).filter(
+                        maarite=m
+                    )
+                    m.syotteita = len(maaritteen_syotteet)
+                    syote = None
+                    formi = None
+                    if maaritteen_syotteet:
+                        syote = maaritteen_syotteet[0]
+
+                    formi = SyoteForm(
+                        m,
+                        v,
+                        posti,
+                        instance=syote,
+                        prefix=str(v.nro) + "_" + str(m.pk),
+                    )
+                    if "class" not in formi.fields["arvo"].widget.attrs.keys():
+                        formi.fields["arvo"].widget.attrs["class"] = "col" + str(colnum)
+                    else:
+                        formi.fields["arvo"].widget.attrs["class"] += " col" + str(colnum)
+
+                    try:
+                        if formi.is_valid():  # Talletetaan syöte
+                            formi.save()
+                        else:
+                            validi = False
+                    except AttributeError:
+                        validi = False
+                    syote = formi.instance
+                    if tarkistaVirhe(syote):
+                        formi.syottovirhe = "virhe"
+                        syottovirhe = "virhe"
+                        tehtava.svirhe = 1
+
+                    osatehtavan_formit.append(formi)
+                    colnum += 1
+                rivi.append(osatehtavan_formit)
+            syoteFormit.append((v, rivi))
+        if form.is_valid():
+            file = request.FILES["file"]
+            file.seek(0)
+            csvreader = csv.DictReader(io.StringIO(file.read().decode('utf-8')))
+            otsakedict = next(csvreader)
+            otsakkeet = otsakedict.keys()
+            print(otsakkeet)
+            return render(request, "tupa/sapk_syota.html", {"form": form, "header": otsakkeet, "sapk": file,
+                "maaritteet": maaritteet,
+                "osatehtavat": osatehtavat,
+                "syotteet": syoteFormit,
+                                                      })
+        else:
+            tehtava.save()
+
+        tilanne = tehtavanTilanne(tehtava)
+        if syottovirhe:
+            tilanne = "v"
+        return render(
+            request,
+            "tupa/syota_tehtava.html",
+            context={
+                "tehtava": tehtava,
+                "sarja": tehtava.sarja.id,
+                "maaritteet": maaritteet,
+                "osatehtavat": osatehtavat,
+                "syotteet": syoteFormit,
+                "talletettu": "Talletettu",
+                "tilanne": tilanne,
+                "tarkistettu": tarkistettu,
+                "kisa_nimi": kisa_nimi,
+                "tarkistus": None,
+                "heading": tehtava.nimi,
+                "varsinaiset_syotteet_url": "/kipa/"
+                + kisa_nimi
+                + "/syota/tehtava/"
+                + str(tehtava_id)
+                + "/",
+                "maaritys_url": "/kipa/"
+                + kisa_nimi
+                + "/maarita/tehtava/"
+                + str(tehtava_id)
+                + "/",
+                "tulokset_url": "/kipa/"
+                + kisa_nimi
+                + "/tulosta/normaali/sarja/"
+                + str(tehtava.sarja.id)
+                + "/",
+                "taakse": {
+                    "url": "/kipa/" + kisa_nimi + "/syota/",
+                    "title": "Syötä tuloksia",
+                },
+            },
+        )
 
 
 def syotaTehtava(request, kisa_nimi, tehtava_id, talletettu=None, tarkistus=None):
