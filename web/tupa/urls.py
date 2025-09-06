@@ -31,7 +31,7 @@ from .views import (
     tulostaSarja,
     tulostaSarjaHTML,
     tuomarineuvos,
-    SapkSyoteView
+    SapkSyoteView,
 )
 
 urlpatterns = [
@@ -79,7 +79,8 @@ urlpatterns = [
     ),
     path("<kisa_nimi>/syota/", syotaKisa),
     path("<kisa_nimi>/syota/tarkistus/", partial(syotaKisa, tarkistus=True)),
-    path("<kisa_nimi>/syota/tehtava/<int:tehtava_id>/", syotaTehtava),
+    path("<kisa_nimi>/syota/tehtava/<int:tehtava_id>/", syotaTehtava, name="syota"),
+    path("<kisa_nimi>/syota_sapk/", syotaKisa),
     path("<kisa_nimi>/syota_sapk/tehtava/<int:tehtava_id>/", SapkSyoteView.as_view()),
     path(
         "<kisa_nimi>/syota/tehtava/<int:tehtava_id>/talletettu/",

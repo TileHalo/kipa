@@ -1,6 +1,7 @@
 from __future__ import absolute_import
 import csv
 import io
+import re
 
 from django import forms
 from django.core import serializers
@@ -465,8 +466,8 @@ def syotaKisa(request, kisa_nimi, tarkistus=None):
     for s in sarjat:
         tehtavat = s.tehtava_set.all()
         for t in tehtavat:
-            t.linkki = "tehtava/" + str(t.id) + "/"
-            t.nimi = str(t.jarjestysnro) + ". " + t.nimi
+            t.linkki = f"tehtava/{t.id}/"
+            t.nimi = f"{t.jarjestysnro}. {t.nimi}"
         tehtavat.id = s.id
         tehtavat.otsikko = s.nimi
         taulukko.append(tehtavat)
@@ -484,7 +485,11 @@ class SapkSyoteView(View):
         print(tehtava_id)
         tehtava = get_object_or_404(Tehtava, id=tehtava_id)
         form = UploadFileForm()
-        return render(request, "tupa/upload.html", {"heading": "Lataa SAPK", "form": form})
+        return render(
+            request,
+            "tupa/upload.html",
+            {"heading": "Lataa SAPK", "form": form, "kisa_nimi": kisa_nimi},
+        )
 
     def post(self, request, kisa_nimi, tehtava_id):
         tehtava = get_object_or_404(Tehtava, id=tehtava_id)
@@ -532,7 +537,9 @@ class SapkSyoteView(View):
                     if "class" not in formi.fields["arvo"].widget.attrs.keys():
                         formi.fields["arvo"].widget.attrs["class"] = "col" + str(colnum)
                     else:
-                        formi.fields["arvo"].widget.attrs["class"] += " col" + str(colnum)
+                        formi.fields["arvo"].widget.attrs["class"] += " col" + str(
+                            colnum
+                        )
 
                     try:
                         if formi.is_valid():  # Talletetaan syöte
@@ -554,15 +561,75 @@ class SapkSyoteView(View):
         if form.is_valid():
             file = request.FILES["file"]
             file.seek(0)
-            csvreader = csv.DictReader(io.StringIO(file.read().decode('utf-8')))
-            otsakedict = next(csvreader)
-            otsakkeet = otsakedict.keys()
-            print(otsakkeet)
-            return render(request, "tupa/sapk_syota.html", {"form": form, "header": otsakkeet, "sapk": file,
-                "maaritteet": maaritteet,
-                "osatehtavat": osatehtavat,
-                "syotteet": syoteFormit,
-                                                      })
+            csvreader = csv.DictReader(io.StringIO(file.read().decode("utf-8")))
+            otsakkeet = csvreader.fieldnames
+            otsakedict = {}
+            inpdict = {}
+            fomts = {}
+            nkey = None
+            nakey = None
+            for otsake in otsakkeet:
+                ots = otsake.strip('"').strip(":")
+                if ots.upper() in ["KISAVARTION NUMERO", "VARTION NUMERO", "NUMERO"]:
+                    nkey = otsake
+                if ots.upper() in ["KISAVARTION NIMI", "VARTION NIMI", "NIMI"]:
+                    nakey = otsake
+                if (mm := __inside_par__(otsake))[0] is not None:
+                    otsakedict[otsake] = mm[1].strip()
+                    fomts[mm[1].strip()] = mm[0]
+            for syote in csvreader:
+                nro = syote[nkey]
+                name = syote[nakey].upper()
+                key = f"{nro}_{name}"
+                idi = {}
+                for otsake in otsakkeet:
+                    if otsake not in otsakedict:
+                        continue
+                    mm = otsakedict[otsake]
+                    if mm in fomts:
+                        idi[mm] = fomts[mm](syote[otsake])
+                inpdict[key] = idi
+
+            sformit = []
+            for rivi in syoteFormit:
+                vartio = rivi[0]
+                try:
+                    inp = inpdict[f"{vartio.nro}_{vartio.nimi.upper()}"]
+                    ots = []
+                    for syote in rivi[1]:
+                        sots = []
+                        for st in syote:
+                            maarite = st.maarite
+                            if maarite.kali_vihje not in inp:
+                                sots.append(st)
+                            else:
+                                sots.append(
+                                    SyoteForm(
+                                        maarite,
+                                        vartio,
+                                        None,
+                                        instance=Syote(arvo=inp[maarite.kali_vihje]),
+                                        prefix=f"{vartio.nro}_{maarite.id}",
+                                    )
+                                )
+                        ots.append(sots)
+                    sformit.append((vartio, ots))
+                except KeyError:
+                    sformit.append(rivi)
+                    continue
+
+            return render(
+                request,
+                "tupa/sapk_syota.html",
+                {
+                    "form": form,
+                    "tehtava": tehtava,
+                    "kisa_nimi": kisa_nimi,
+                    "maaritteet": maaritteet,
+                    "osatehtavat": osatehtavat,
+                    "syotteet": sformit,
+                },
+            )
         else:
             tehtava.save()
 
@@ -605,6 +672,43 @@ class SapkSyoteView(View):
                 },
             },
         )
+
+
+def __inside_par__(txt):
+    try:
+        inside = re.search(r"\(([^)]*)\)", txt).group(1)
+    except AttributeError:
+        return None, txt
+    bfr = txt.split("(")[0]
+    fmt = None
+    if inside.upper() == "HH:MM:SS":
+
+        def c(t):
+            return (
+                int(t.split(":")[0]) * 3600
+                + int(t.split(":")[1]) * 60
+                + int(t.split(":")[2])
+            )
+
+        fmt = c
+    elif inside.upper() == "MM:SS":
+
+        def c(t):
+            return int(t.split(":")[0]) * 60 + int(t.split(":")[1])
+
+        fmt = c
+    elif inside.upper() == "KPL":
+        fmt = int
+    elif inside.upper()[-3:] == "MAX":
+
+        def c(t):
+            inside = t.split()[-1].strip("p")
+            iss = float(inside.replace(",", "."))
+            return iss
+
+        fmt = c
+
+    return fmt, bfr
 
 
 def syotaTehtava(request, kisa_nimi, tehtava_id, talletettu=None, tarkistus=None):
@@ -656,6 +760,7 @@ def syotaTehtava(request, kisa_nimi, tehtava_id, talletettu=None, tarkistus=None
                         prefix=str(v.nro) + "_" + str(m.pk),
                     )
                 else:  # Syötetään normi syötteitä.
+                    print(posti)
                     formi = SyoteForm(
                         m,
                         v,
@@ -663,14 +768,18 @@ def syotaTehtava(request, kisa_nimi, tehtava_id, talletettu=None, tarkistus=None
                         instance=syote,
                         prefix=str(v.nro) + "_" + str(m.pk),
                     )
+                print(f"{v.nro}_{m.pk}")
                 if "class" not in formi.fields["arvo"].widget.attrs.keys():
                     formi.fields["arvo"].widget.attrs["class"] = "col" + str(colnum)
                 else:
                     formi.fields["arvo"].widget.attrs["class"] += " col" + str(colnum)
 
-                if formi.is_valid():  # Talletetaan syöte
-                    formi.save()
-                else:
+                try:
+                    if formi.is_valid():  # Talletetaan syöte
+                        formi.save()
+                    else:
+                        validi = False
+                except AttributeError:
                     validi = False
                 syote = formi.instance
                 if tarkistaVirhe(syote):
