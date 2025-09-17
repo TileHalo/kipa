@@ -32,6 +32,8 @@ from .views import (
     tulostaSarjaHTML,
     tuomarineuvos,
     SapkSyoteView,
+    SapkOngelmaView,
+    SapkLatausView,
 )
 
 urlpatterns = [
@@ -73,6 +75,8 @@ urlpatterns = [
     ),
     path("<kisa_nimi>/luo/sarja/<sarja_id>/testitulokset/", luoTestiTulokset),
     path("<kisa_nimi>/maarita/tuomarineuvos/", tuomarineuvos),
+    path("<kisa_nimi>/ongelmat/", syotaKisa),
+    path("<kisa_nimi>/ongelmat/tehtava/<int:tehtava_id>/", SapkOngelmaView.as_view()),
     path(
         "<kisa_nimi>/maarita/tuomarineuvos/talletettu/",
         partial(tuomarineuvos, talletettu="talletettu"),
@@ -82,6 +86,8 @@ urlpatterns = [
     path("<kisa_nimi>/syota/tehtava/<int:tehtava_id>/", syotaTehtava, name="syota"),
     path("<kisa_nimi>/syota_sapk/", syotaKisa),
     path("<kisa_nimi>/syota_sapk/tehtava/<int:tehtava_id>/", SapkSyoteView.as_view()),
+    path("<kisa_nimi>/lataa_sapk/", syotaKisa),
+    path("<kisa_nimi>/lataa_sapk/tehtava/<int:tehtava_id>/", SapkLatausView.as_view()),
     path(
         "<kisa_nimi>/syota/tehtava/<int:tehtava_id>/talletettu/",
         partial(syotaTehtava, talletettu="talletettu"),

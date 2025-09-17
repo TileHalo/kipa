@@ -172,4 +172,27 @@ $(document).ready(function(){
     <p>
         <a href="{{ tulokset_url }}">Tämän sarjan tulokset</a>
     </p>
+    {% if ongelmat %}
+    <table>
+    <thead>
+        <tr>
+            <th>Nro</th>
+            <th>Nimi</th>
+            <th>RVS</th>
+            <th>Nimi Nro virhe</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for key, value in ongelmat.items %}
+            <tr>
+                <td>{{ value.vartio.nro }}</td>
+                <td>{{ value.vartio.nimi }}</td>
+                <td>{{ value.huomio }}</td>
+                <td>{{ value.puuttuu }}</td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>
+    {% endif %}
+
 {% endblock %}

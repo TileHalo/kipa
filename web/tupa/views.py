@@ -45,6 +45,7 @@ from .models import (
     TestausTulos,
     TuomarineuvosTulos,
     Vartio,
+    SapkOngelma
 )
 from .TehtavanMaaritys import luoTehtavaData, tallennaTehtavaData, tehtavanMaaritysForm
 
@@ -478,11 +479,21 @@ def syotaKisa(request, kisa_nimi, tarkistus=None):
     )
 
 
+class SapkOngelmaView(View):
+    def get(self, request, kisa_nimi, tehtava_id):
+        tehtava = get_object_or_404(Tehtava, id=tehtava_id)
+        ongelmat = SapkOngelma.objects.filter(tehtava=tehtava, vartio__isnull=False)
+        return render(
+            request,
+            "tupa/sapk_ongelma.html",
+            {"heading": f"Ongelmat", "tehtava": tehtava, "ongelmat": ongelmat,
+            "kisa_nimi": kisa_nimi}
+        )
+
 class SapkSyoteView(View):
 
     def get(self, request, kisa_nimi, tehtava_id):
-        # tehtava_id = self.kwargs.get("tehtava_id")
-        print(tehtava_id)
+        tehtava_id = self.kwargs.get("tehtava_id")
         tehtava = get_object_or_404(Tehtava, id=tehtava_id)
         form = UploadFileForm()
         return render(
@@ -506,7 +517,7 @@ class SapkSyoteView(View):
                 tehtava.tarkistettu = True  # Tarkistettu täppä
             else:
                 tehtava.tarkistettu = False
-        tarkistettu = tehtava.tarkistettu
+        tarkistettu = True
         validi = True
 
         tehtavan_syotteet = Syote.objects.filter(maarite__osa_tehtava__tehtava=tehtava)
@@ -526,6 +537,7 @@ class SapkSyoteView(View):
                     formi = None
                     if maaritteen_syotteet:
                         syote = maaritteen_syotteet[0]
+                        print(syote)
 
                     formi = SyoteForm(
                         m,
@@ -566,58 +578,85 @@ class SapkSyoteView(View):
             otsakedict = {}
             inpdict = {}
             fomts = {}
+            ongelmat = {}
             nkey = None
             nakey = None
+            mhkey = None
             for otsake in otsakkeet:
                 ots = otsake.strip('"').strip(":")
+                if "Muita huomioita".upper() in ots.upper():
+                    mhkey = otsake
                 if ots.upper() in ["KISAVARTION NUMERO", "VARTION NUMERO", "NUMERO"]:
                     nkey = otsake
-                if ots.upper() in ["KISAVARTION NIMI", "VARTION NIMI", "NIMI"]:
+                elif ots.upper() in ["KISAVARTION NIMI", "VARTION NIMI", "NIMI"]:
                     nakey = otsake
-                if (mm := __inside_par__(otsake))[0] is not None:
+                elif (mm := __inside_par__(otsake))[0] is not None:
                     otsakedict[otsake] = mm[1].strip()
                     fomts[mm[1].strip()] = mm[0]
             for syote in csvreader:
                 nro = syote[nkey]
-                name = syote[nakey].upper()
-                key = f"{nro}_{name}"
+                # name = syote[nakey].upper()
+                key = f"{nro}"
+                if mhkey in syote and (ong := syote[mhkey]):
+                    ongelmat[key] = SapkOngelma(tehtava=tehtava, vartio=None, huomio=ong)
                 idi = {}
                 for otsake in otsakkeet:
                     if otsake not in otsakedict:
                         continue
                     mm = otsakedict[otsake]
                     if mm in fomts:
-                        idi[mm] = fomts[mm](syote[otsake])
+                        try:
+                            idi[mm] = fomts[mm](syote[otsake])
+                        except (ValueError, IndexError):
+                            pass
                 inpdict[key] = idi
 
             sformit = []
             for rivi in syoteFormit:
                 vartio = rivi[0]
+                key = f"{vartio.nro}"
+                if key in ongelmat:
+                    ongelmat[key].vartio = vartio
                 try:
-                    inp = inpdict[f"{vartio.nro}_{vartio.nimi.upper()}"]
+                    inp = inpdict[key]
                     ots = []
                     for syote in rivi[1]:
                         sots = []
                         for st in syote:
                             maarite = st.maarite
-                            if maarite.kali_vihje not in inp:
-                                sots.append(st)
+                            if maarite.kali_vihje.strip() not in inp:
+                                sots.append(
+                                    SyoteForm(
+                                        maarite,
+                                        vartio,
+                                        None,
+                                        instance=Syote.objects.filter(vartio=vartio, maarite=maarite).last(),
+                                        prefix=f"{vartio.nro}_{maarite.id}",
+                                    )
+                                )
                             else:
                                 sots.append(
                                     SyoteForm(
                                         maarite,
                                         vartio,
                                         None,
-                                        instance=Syote(arvo=inp[maarite.kali_vihje]),
+                                        instance=Syote(arvo=inp[maarite.kali_vihje.strip()]),
                                         prefix=f"{vartio.nro}_{maarite.id}",
                                     )
                                 )
                         ots.append(sots)
                     sformit.append((vartio, ots))
                 except KeyError:
+                    ongd = SapkOngelma(tehtava=tehtava)
+                    if key in syote:
+                        ongd = ongelmat[key]
+                    ongd.puuttuu = True
+                    ongelmat[key] = ongd
                     sformit.append(rivi)
                     continue
 
+            for key, val in ongelmat.items():
+                val.save()
             return render(
                 request,
                 "tupa/sapk_syota.html",
@@ -628,58 +667,65 @@ class SapkSyoteView(View):
                     "maaritteet": maaritteet,
                     "osatehtavat": osatehtavat,
                     "syotteet": sformit,
+                    "ongelmat": ongelmat
                 },
             )
         else:
             tehtava.save()
 
         tilanne = tehtavanTilanne(tehtava)
+
         if syottovirhe:
             tilanne = "v"
-        return render(
-            request,
-            "tupa/syota_tehtava.html",
-            context={
-                "tehtava": tehtava,
-                "sarja": tehtava.sarja.id,
-                "maaritteet": maaritteet,
-                "osatehtavat": osatehtavat,
-                "syotteet": syoteFormit,
-                "talletettu": "Talletettu",
-                "tilanne": tilanne,
-                "tarkistettu": tarkistettu,
-                "kisa_nimi": kisa_nimi,
-                "tarkistus": None,
-                "heading": tehtava.nimi,
-                "varsinaiset_syotteet_url": "/kipa/"
-                + kisa_nimi
-                + "/syota/tehtava/"
-                + str(tehtava_id)
-                + "/",
-                "maaritys_url": "/kipa/"
-                + kisa_nimi
-                + "/maarita/tehtava/"
-                + str(tehtava_id)
-                + "/",
-                "tulokset_url": "/kipa/"
-                + kisa_nimi
-                + "/tulosta/normaali/sarja/"
-                + str(tehtava.sarja.id)
-                + "/",
-                "taakse": {
-                    "url": "/kipa/" + kisa_nimi + "/syota/",
-                    "title": "Syötä tuloksia",
-                },
-            },
+
+class SapkLatausView(View):
+    def get(self, request, kisa_nimi, tehtava_id):
+        tehtava = get_object_or_404(Tehtava, id=tehtava_id)
+        response = HttpResponse(
+            content_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{tehtava.nimi}_{tehtava.sarja.nimi}.csv"'},
         )
 
+        writer = csv.writer(response)
+        maaritteet = SyoteMaarite.objects.filter(osa_tehtava__tehtava=tehtava)
+        ln = ["Vartion numero", "vartion nimi"]
+        for maarite in maaritteet:
+            if maarite.tyyppi == "piste":
+                ln.append(f"{maarite.kali_vihje} (xp max):")
+            else:
+                ln.append(f"{maarite.kali_vihje} (hh:mm:ss):")
+        ln.append("Muita huomioita")
+        vartiot = Vartio.objects.filter(sarja=tehtava.sarja)
+        writer.writerow(ln)
+
+        for vartio in vartiot:
+            ln = [f"{vartio.nro}", f"{vartio.nimi}"]
+            for maarite in maaritteet:
+                syote = Syote.objects.filter(maarite=maarite, vartio=vartio).last()
+                if syote is not None:
+                    if syote == "h":
+                        ln.append("h")
+                    if maarite.tyyppi == "piste":
+                        ln.append(f"({syote.arvo}p)")
+                    else:
+                        ar = int(syote.arvo)
+                        m, s = divmod(ar, 60)
+                        h, m = divmod(m, 60)
+                        ln.append(f'{h:02d}:{m:02d}:{s:02d}')
+                else:
+                    ln.append(None)
+
+            ln.append("")
+            writer.writerow(ln)
+        return response
 
 def __inside_par__(txt):
     try:
-        inside = re.search(r"\(([^)]*)\)", txt).group(1)
-    except AttributeError:
+        iss = re.findall(r"\(([^)]*)\)", txt)
+        inside = iss[-1]
+    except (AttributeError, IndexError):
         return None, txt
-    bfr = txt.split("(")[0]
+    bfr = txt.split(f"({inside}")[0]
     fmt = None
     if inside.upper() == "HH:MM:SS":
 
@@ -701,9 +747,17 @@ def __inside_par__(txt):
         fmt = int
     elif inside.upper()[-3:] == "MAX":
 
-        def c(t):
-            inside = t.split()[-1].strip("p")
-            iss = float(inside.replace(",", "."))
+        def c(tt):
+            tts = tt.split(";")
+            iss = 0
+            for t in tts:
+                inside = t.split()[-1].strip("p")
+                if "(" not in t:
+                    inside = t.split()[-1].strip("p")
+                    iss += float(inside.replace(",", "."))
+                else:
+                    inside = re.search(r"\(([^)]*p)\)", t).group(1).strip("p")
+                    iss += float(inside.replace(",", "."))
             return iss
 
         fmt = c
@@ -760,7 +814,6 @@ def syotaTehtava(request, kisa_nimi, tehtava_id, talletettu=None, tarkistus=None
                         prefix=str(v.nro) + "_" + str(m.pk),
                     )
                 else:  # Syötetään normi syötteitä.
-                    print(posti)
                     formi = SyoteForm(
                         m,
                         v,
@@ -768,7 +821,6 @@ def syotaTehtava(request, kisa_nimi, tehtava_id, talletettu=None, tarkistus=None
                         instance=syote,
                         prefix=str(v.nro) + "_" + str(m.pk),
                     )
-                print(f"{v.nro}_{m.pk}")
                 if "class" not in formi.fields["arvo"].widget.attrs.keys():
                     formi.fields["arvo"].widget.attrs["class"] = "col" + str(colnum)
                 else:
