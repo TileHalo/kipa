@@ -45,7 +45,7 @@ from .models import (
     TestausTulos,
     TuomarineuvosTulos,
     Vartio,
-    SapkOngelma
+    SapkOngelma,
 )
 from .TehtavanMaaritys import luoTehtavaData, tallennaTehtavaData, tehtavanMaaritysForm
 
@@ -486,15 +486,19 @@ class SapkOngelmaView(View):
         return render(
             request,
             "tupa/sapk_ongelma.html",
-            {"heading": f"Ongelmat", "tehtava": tehtava, "ongelmat": ongelmat,
-            "kisa_nimi": kisa_nimi}
+            {
+                "heading": f"Ongelmat",
+                "tehtava": tehtava,
+                "ongelmat": ongelmat,
+                "kisa_nimi": kisa_nimi,
+            },
         )
+
 
 class SapkSyoteView(View):
 
     def get(self, request, kisa_nimi, tehtava_id):
         tehtava_id = self.kwargs.get("tehtava_id")
-        tehtava = get_object_or_404(Tehtava, id=tehtava_id)
         form = UploadFileForm()
         return render(
             request,
@@ -517,7 +521,6 @@ class SapkSyoteView(View):
                 tehtava.tarkistettu = True  # Tarkistettu täppä
             else:
                 tehtava.tarkistettu = False
-        tarkistettu = True
         validi = True
 
         tehtavan_syotteet = Syote.objects.filter(maarite__osa_tehtava__tehtava=tehtava)
@@ -556,10 +559,8 @@ class SapkSyoteView(View):
                     try:
                         if formi.is_valid():  # Talletetaan syöte
                             formi.save()
-                        else:
-                            validi = False
                     except AttributeError:
-                        validi = False
+                        pass
                     syote = formi.instance
                     if tarkistaVirhe(syote):
                         formi.syottovirhe = "virhe"
@@ -588,17 +589,18 @@ class SapkSyoteView(View):
                     mhkey = otsake
                 if ots.upper() in ["KISAVARTION NUMERO", "VARTION NUMERO", "NUMERO"]:
                     nkey = otsake
-                elif ots.upper() in ["KISAVARTION NIMI", "VARTION NIMI", "NIMI"]:
-                    nakey = otsake
+                # elif ots.upper() in ["KISAVARTION NIMI", "VARTION NIMI", "NIMI"]:
+                #     nakey = otsake
                 elif (mm := __inside_par__(otsake))[0] is not None:
                     otsakedict[otsake] = mm[1].strip()
                     fomts[mm[1].strip()] = mm[0]
             for syote in csvreader:
                 nro = syote[nkey]
-                # name = syote[nakey].upper()
                 key = f"{nro}"
                 if mhkey in syote and (ong := syote[mhkey]):
-                    ongelmat[key] = SapkOngelma(tehtava=tehtava, vartio=None, huomio=ong)
+                    ongelmat[key] = SapkOngelma(
+                        tehtava=tehtava, vartio=None, huomio=ong
+                    )
                 idi = {}
                 for otsake in otsakkeet:
                     if otsake not in otsakedict:
@@ -630,7 +632,9 @@ class SapkSyoteView(View):
                                         maarite,
                                         vartio,
                                         None,
-                                        instance=Syote.objects.filter(vartio=vartio, maarite=maarite).last(),
+                                        instance=Syote.objects.filter(
+                                            vartio=vartio, maarite=maarite
+                                        ).last(),
                                         prefix=f"{vartio.nro}_{maarite.id}",
                                     )
                                 )
@@ -640,7 +644,9 @@ class SapkSyoteView(View):
                                         maarite,
                                         vartio,
                                         None,
-                                        instance=Syote(arvo=inp[maarite.kali_vihje.strip()]),
+                                        instance=Syote(
+                                            arvo=inp[maarite.kali_vihje.strip()]
+                                        ),
                                         prefix=f"{vartio.nro}_{maarite.id}",
                                     )
                                 )
@@ -667,7 +673,7 @@ class SapkSyoteView(View):
                     "maaritteet": maaritteet,
                     "osatehtavat": osatehtavat,
                     "syotteet": sformit,
-                    "ongelmat": ongelmat
+                    "ongelmat": ongelmat,
                 },
             )
         else:
@@ -678,12 +684,15 @@ class SapkSyoteView(View):
         if syottovirhe:
             tilanne = "v"
 
+
 class SapkLatausView(View):
     def get(self, request, kisa_nimi, tehtava_id):
         tehtava = get_object_or_404(Tehtava, id=tehtava_id)
         response = HttpResponse(
             content_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{tehtava.nimi}_{tehtava.sarja.nimi}.csv"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{tehtava.nimi}_{tehtava.sarja.nimi}.csv"'
+            },
         )
 
         writer = csv.writer(response)
@@ -711,13 +720,14 @@ class SapkLatausView(View):
                         ar = int(syote.arvo)
                         m, s = divmod(ar, 60)
                         h, m = divmod(m, 60)
-                        ln.append(f'{h:02d}:{m:02d}:{s:02d}')
+                        ln.append(f"{h:02d}:{m:02d}:{s:02d}")
                 else:
                     ln.append(None)
 
             ln.append("")
             writer.writerow(ln)
         return response
+
 
 def __inside_par__(txt):
     try:
@@ -754,10 +764,33 @@ def __inside_par__(txt):
                 inside = t.split()[-1].strip("p")
                 if "(" not in t:
                     inside = t.split()[-1].strip("p")
-                    iss += float(inside.replace(",", "."))
+                    iss += Decimal(inside.replace(",", "."))
                 else:
                     inside = re.search(r"\(([^)]*p)\)", t).group(1).strip("p")
-                    iss += float(inside.replace(",", "."))
+                    iss += Decimal(inside.replace(",", "."))
+            return iss
+
+        fmt = c
+    else:
+
+        def c(cell):
+            lst = cell.split(";")
+            iss = Decimal(0)
+            for itm in lst:
+                itm = itm.replace(",", ".")
+                if itm.replace(".", "").isnumeric():
+                    iss += Decimal(itm)
+                else:
+                    try:
+                        if "(" not in itm:
+                            inside = itm.split()[-1].strip("p")
+                            iss += Decimal(inside)
+                        else:
+                            inside = re.search(r"\(([^)]*p)\)", itm).group(1).strip("p")
+                            iss += Decimal(inside)
+                    except IndexError:
+                        return "e"
+
             return iss
 
         fmt = c

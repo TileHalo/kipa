@@ -220,8 +220,10 @@ class SapkOngelma(models.Model):
     vartio = models.ForeignKey(Vartio, blank=True, null=True, on_delete=models.SET_NULL)
     huomio = models.TextField(blank=True)
     puuttuu = models.BooleanField(default=False)
+
     class Meta:
         db_table = "kipa_sapk_ongelma"
+
 
 class OsaTehtava(models.Model):
     OSA_TYYPIT = (
